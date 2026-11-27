@@ -128,6 +128,19 @@ body{background:#fff;padding:0;}
   </div>
 </div>
 
+<div class="modal" id="mdlChevauche">
+  <div class="mbox">
+    <div class="mttl">⚠️ Dates qui se chevauchent</div>
+    <div style="font-size:12.5px;line-height:1.6;margin-bottom:10px;color:#555">Vous avez déjà une ou plusieurs demandes sur des dates qui chevauchent celles que vous venez de saisir :</div>
+    <div id="chevaucheList" style="margin-bottom:12px"></div>
+    <div style="font-size:11.5px;color:#8a8375;margin-bottom:14px">Vous pouvez envoyer quand même si c'est volontaire (correction, demi-journée, etc.), ou modifier vos dates.</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="mbtn mbtnNo" onclick="closeM('mdlChevauche')">Modifier mes dates</button>
+      <button class="mbtn mbtnGo" onclick="confirmChevauche()">Envoyer quand même</button>
+    </div>
+  </div>
+</div>
+
 <div class="banner bc" id="banner">
   <span class="badge" id="badgeTxt">Collaborateur</span>
   <span id="bannerMsg">Remplissez votre demande, signez, puis cliquez sur <strong>Envoyer au responsable</strong></span>
@@ -374,16 +387,34 @@ function logToSheet(payload){
   fetch(N8N_LOG,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).catch(function(){});
 }
 var N8N_VERIF_DOUBLON='https://edgard-opticiens.app.n8n.cloud/webhook/conges-verifier-doublon';
-/* Verifie si une demande avec exactement les memes dates existe deja pour ce collaborateur.
-   cb(true) = doublon detecte (blocage), cb(false) = pas de doublon (ou erreur reseau -> on laisse passer). */
+/* Verifie si une demande sur des dates identiques ou qui se chevauchent existe deja pour ce
+   collaborateur. cb(res) avec res.doublon (dates exactement identiques, blocage), res.chevauchement
+   (chevauchement partiel, avertissement) et res.conflits (liste des demandes existantes concernees). */
 function checkDoublon(payload,cb){
+  var vide={ok:true,doublon:false,chevauchement:false,conflits:[]};
   var dt=logDates(payload);
-  if(!dt.debut||!dt.fin){cb(false);return;}
+  if(!dt.debut||!dt.fin){cb(vide);return;}
+  var exclu=(payload.annuleRemplace&&payload.annuleRemplace.dateInit)?payload.annuleRemplace.dateInit:'';
   fetch(N8N_VERIF_DOUBLON,{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({societe:'Edgard Développement',nom:payload.nom,prenom:payload.prenom,date_debut:dt.debut,date_fin:dt.fin})})
+    body:JSON.stringify({societe:'Edgard Développement',nom:payload.nom,prenom:payload.prenom,date_debut:dt.debut,date_fin:dt.fin,exclure_date_debut:exclu})})
     .then(function(r){return r.json();})
-    .then(function(res){cb(!!(res&&res.doublon));})
-    .catch(function(){cb(false);});
+    .then(function(res){cb(res&&res.ok?res:vide);})
+    .catch(function(){cb(vide);});
+}
+var _chevaucheCb=null;
+function showChevaucheModal(conflits,onConfirm){
+  var list=ge('chevaucheList');
+  list.innerHTML=(conflits||[]).map(function(c){
+    var lbl=c.type?(' — '+c.type):'';
+    return '<div style="padding:8px 10px;background:var(--lt);border-radius:6px;margin-bottom:6px;font-size:12.5px"><strong>Du '+fD(c.date_debut)+' au '+fD(c.date_fin)+'</strong>'+lbl+'</div>';
+  }).join('');
+  _chevaucheCb=onConfirm;
+  ge('mdlChevauche').classList.add('show');
+}
+function confirmChevauche(){
+  closeM('mdlChevauche');
+  var cb=_chevaucheCb;_chevaucheCb=null;
+  if(cb)cb();
 }
 function logMotif(d){return (d.abs&&d.abs.on&&d.abs.motif)?d.abs.motif:'';}
 function makeId(d){
@@ -792,9 +823,15 @@ function doSendResp(){
   var st=subjTag(hasCp?cpData:null,hasAbs?absData:null);
   var hdr=mailHeader(svc,nom,prenom,st.dateStr,st.motif);
   spin('Vérification...');
-  checkDoublon(payload,function(doublon){
-    if(doublon){unspin();toast('Une demande existe déjà avec exactement les mêmes dates. Vérifiez vos demandes en cours.');return;}
-    _doSendRespApres(payload,goDir,dest,destEmails,hdr,svc,nom,prenom);
+  checkDoublon(payload,function(res){
+    if(res.doublon){unspin();toast('Une demande existe déjà avec exactement les mêmes dates. Vérifiez vos demandes en cours.');return;}
+    function _proceedResp(){_doSendRespApres(payload,goDir,dest,destEmails,hdr,svc,nom,prenom);}
+    if(res.chevauchement&&res.conflits&&res.conflits.length){
+      unspin();
+      showChevaucheModal(res.conflits,_proceedResp);
+    } else {
+      _proceedResp();
+    }
   });
 }
 function _doSendRespApres(payload,goDir,dest,destEmails,hdr,svc,nom,prenom){
