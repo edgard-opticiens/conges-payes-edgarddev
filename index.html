@@ -1015,7 +1015,7 @@ function logRHValide(){
     nom:_data.nom,prenom:_data.prenom,type:logType(_data),motif:logMotif(_data),
     date_debut:logDates(_data).debut,date_fin:logDates(_data).fin,
         nb_jours:logNbJours(_data),
-    etape:'termine',statut:'telecharge',
+    etape:'termine',statut:(_data.decD==='non'?'refuse':'telecharge'),
     en_attente_nom:'',en_attente_email:'',
     date_derniere_action:new Date().toISOString(),relance_envoyee:''});
 }
